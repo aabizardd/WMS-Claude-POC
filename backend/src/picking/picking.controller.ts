@@ -12,6 +12,8 @@ import { PickingService } from './picking.service';
 import { GeneratePickingDto } from './dto/generate-picking.dto';
 import { ProgressPickingDto } from './dto/progress-picking.dto';
 import { QueryPickingDto } from './dto/query-picking.dto';
+import { EditPickingDto } from './dto/edit-picking.dto';
+import { PickingEditService } from './picking-edit.service';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import {
   CurrentUser,
@@ -20,7 +22,10 @@ import {
 
 @Controller('picking')
 export class PickingController {
-  constructor(private readonly service: PickingService) {}
+  constructor(
+    private readonly service: PickingService,
+    private readonly editService: PickingEditService,
+  ) {}
 
   @Get()
   @RequirePermissions('picking:read')
@@ -66,6 +71,25 @@ export class PickingController {
   @RequirePermissions('picking:create')
   generate(@Body() dto: GeneratePickingDto, @CurrentUser() user: AuthUser) {
     return this.service.generate(dto, user);
+  }
+
+  // Edit an Open picking: the SO / TO lines it can hold, with their limits and bins.
+  @Get(':id/editable')
+  @RequirePermissions('picking:update')
+  editable(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.editService.editable(id, user);
+  }
+
+  // Replace an Open picking's lines (qty, bin, picker; add / remove), only from its own SO / TO.
+  @Put(':id/items')
+  @RequirePermissions('picking:update')
+  async editItems(
+    @Param('id') id: string,
+    @Body() dto: EditPickingDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    await this.editService.update(id, dto, user);
+    return this.service.findOne(id, user);
   }
 
   // Input picking progress (actual / qty issue / quality issue) per item.

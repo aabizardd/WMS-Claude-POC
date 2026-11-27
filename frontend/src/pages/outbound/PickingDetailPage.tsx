@@ -23,6 +23,7 @@ import {
 import { apiError, exportCsv, materialText } from '../inbound/transfer/transferInbound';
 import { lineStatus } from './outboundLines';
 import { progressConfirm } from './progressConfirm';
+import EditPickingModal from './EditPickingModal';
 
 interface RowInput {
   actual: number;
@@ -51,6 +52,7 @@ export default function PickingDetailPage() {
   const [picking, setPicking] = useState(false);
   const [inputs, setInputs] = useState<Record<string, RowInput>>({});
   const [saving, setSaving] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
 
   async function load() {
     setLoading(true);
@@ -79,6 +81,8 @@ export default function PickingDetailPage() {
   const isTransfer = pk.source_type === 'TRANSFER_ORDER';
   const base = isTransfer ? '/admin/outbound/transfer-stock' : '/admin/outbound/sales-order';
   const editable = has('picking:update') && pk.status !== 'Closed';
+  // Lines can be changed until picking starts (header still Open).
+  const canEditItems = has('picking:update') && pk.status === 'Open';
   const canTick = (it: PickingItemRow) => editable && it.remaining_qty > 1e-9;
   const tickable = pk.items.filter(canTick);
   const allTicked = tickable.length > 0 && tickable.every((it) => ticked.has(it.id));
@@ -260,6 +264,7 @@ export default function PickingDetailPage() {
           <>
             <ToolbarActions actions={menu} />
             <RefreshButton onClick={load} />
+            {canEditItems && <SecondaryButton onClick={() => setEditOpen(true)}>Edit Items</SecondaryButton>}
             {chosen.length > 0 && <PrimaryButton onClick={startPick}>Pick</PrimaryButton>}
           </>
         )
@@ -289,6 +294,18 @@ export default function PickingDetailPage() {
         searchPlaceholder="Search..."
         rowClass={(r) => (ticked.has(r.id) && !picking ? 'bg-brand-50/50' : '')}
       />
+      {canEditItems && (
+        <EditPickingModal
+          pickingId={pk.id}
+          open={editOpen}
+          onClose={() => setEditOpen(false)}
+          onSaved={() => {
+            setEditOpen(false);
+            setTicked(new Set());
+            load();
+          }}
+        />
+      )}
     </DetailCard>
   );
 }
