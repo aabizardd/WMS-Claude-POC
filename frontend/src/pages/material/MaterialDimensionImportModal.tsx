@@ -3,6 +3,7 @@ import axios from 'axios';
 import api from '../../lib/api';
 import { downloadFile } from '../../lib/download';
 import { DocModal } from '../../components/wms/DocKit';
+import TablePager from '../../components/TablePager';
 import { useToast } from '../../context/ToastContext';
 
 interface DimensionChange {
@@ -34,8 +35,8 @@ interface Preview {
 
 type Tab = 'update' | 'error' | 'unchanged' | 'all';
 
-/** Rows drawn at once in the preview table; the counts above cover every row. */
-const SHOW_MAX = 300;
+/** Rows per page of the preview (a full template is ~9,000 rows). */
+const PAGE_SIZES = [25, 50, 100, 200];
 
 const message = (err: unknown, fallback: string) => {
   const m = axios.isAxiosError(err) ? err.response?.data?.message : null;
@@ -79,17 +80,33 @@ export default function MaterialDimensionImportModal({
   const [preview, setPreview] = useState<Preview | null>(null);
   const [tab, setTab] = useState<Tab>('update');
   const [error, setError] = useState('');
+  // Preview list: search + pages, so a 9,000-row file stays quick to read.
+  const [find, setFind] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
 
-  const rows = useMemo(
-    () => (preview?.rows ?? []).filter((r) => tab === 'all' || r.status === tab),
-    [preview, tab],
-  );
+  const rows = useMemo(() => {
+    const q = find.trim().toLowerCase();
+    return (preview?.rows ?? []).filter((r) => {
+      if (tab !== 'all' && r.status !== tab) return false;
+      if (!q) return true;
+      return [String(r.line), r.material_code, r.erp_doc_id ?? '', r.material_name ?? '', ...r.errors]
+        .join(' ')
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [preview, tab, find]);
+  const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const curPage = Math.min(page, pages);
+  const paged = rows.slice((curPage - 1) * pageSize, curPage * pageSize);
 
   function reset() {
     setFile(null);
     setPreview(null);
     setError('');
     setTab('update');
+    setFind('');
+    setPage(1);
     if (fileInput.current) fileInput.current.value = '';
   }
 
@@ -129,6 +146,8 @@ export default function MaterialDimensionImportModal({
       fd.append('file', f);
       const r = await api.post<Preview>('/materials/dimension-import/preview', fd);
       setPreview(r.data);
+      setFind('');
+      setPage(1);
       setTab(r.data.summary.update ? 'update' : r.data.summary.error ? 'error' : 'all');
     } catch (err) {
       setError(message(err, 'Checking the file failed.'));
@@ -253,12 +272,16 @@ export default function MaterialDimensionImportModal({
               The file has more rows than one import can take; only the first {s.rows} were read.
             </div>
           )}
+          <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-2">
             {tabs.map(([key, label, count]) => (
               <button
                 key={key}
                 type="button"
-                onClick={() => setTab(key)}
+                onClick={() => {
+                  setTab(key);
+                  setPage(1);
+                }}
                 className={`rounded-full border px-3 py-1 text-xs font-medium ${
                   tab === key
                     ? 'border-brand-600 bg-brand-600 text-white'
@@ -268,6 +291,22 @@ export default function MaterialDimensionImportModal({
                 {label} ({count})
               </button>
             ))}
+          </div>
+            <div className="relative w-full max-w-xs">
+              <svg className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35M11 19a8 8 0 100-16 8 8 0 000 16z" />
+              </svg>
+              <input
+                className="input pl-9 text-sm"
+                placeholder="Search code, ERP Doc ID, name, line…"
+                value={find}
+                onChange={(e) => {
+                  setFind(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="Search the preview"
+              />
+            </div>
           </div>
           <div className="overflow-hidden rounded-lg border border-neutral-200 dark:border-slate-700">
             <div className="max-h-[45vh] overflow-auto">
@@ -286,11 +325,11 @@ export default function MaterialDimensionImportModal({
                   {rows.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="px-3 py-6 text-center text-neutral-400">
-                        No rows here.
+                        {find.trim() ? 'No row matches the search.' : 'No rows here.'}
                       </td>
                     </tr>
                   ) : (
-                    rows.slice(0, SHOW_MAX).map((r) => (
+                    paged.map((r) => (
                       <tr key={r.line} className="align-top">
                         <td className="px-3 py-2 text-neutral-500">{r.line}</td>
                         <td className="whitespace-nowrap px-3 py-2 text-neutral-800 dark:text-slate-100">
@@ -334,12 +373,23 @@ export default function MaterialDimensionImportModal({
                 </tbody>
               </table>
             </div>
+            {rows.length > 0 && (
+              <TablePager
+                page={curPage}
+                pageSize={pageSize}
+                total={rows.length}
+                pageSizes={PAGE_SIZES}
+                onPage={setPage}
+                onPageSize={(n) => {
+                  setPageSize(n);
+                  setPage(1);
+                }}
+              />
+            )}
           </div>
-          {rows.length > SHOW_MAX && (
-            <p className="text-xs text-neutral-500">
-              Showing the first {SHOW_MAX} of {rows.length} rows in this tab. Apply covers every row marked “Will update”.
-            </p>
-          )}
+          <p className="text-xs text-neutral-500">
+            Search and pages only change what is shown — Apply covers every row marked “Will update” ({s.update}).
+          </p>
         </section>
       )}
     </DocModal>
